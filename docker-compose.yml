@@ -1,5 +1,4 @@
 services:
-
   zookeeper:
     image: confluentinc/cp-zookeeper:7.6.0
     container_name: kafka_zookeeper
@@ -47,6 +46,38 @@ services:
       - postgres_data:/var/lib/postgresql/data
       # Auto-run schema on first start
       - ./sql/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+
+  grafana:
+    image: grafana/grafana-oss:latest
+    container_name: kafka_grafana
+    restart: unless-stopped
+    env_file: .env
+    depends_on:
+      - postgres
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+
+  data-generator:
+    build: .
+    container_name: kafka_data_generator
+    command: [ "python", "src/producer.py" ]
+    restart: unless-stopped
+    env_file: .env
+    depends_on:
+      - kafka
+
+  consumer:
+    build: .
+    container_name: kafka_consumer
+    command: [ "python", "src/consumer.py" ]
+    restart: unless-stopped
+    env_file: .env
+    depends_on:
+      - kafka
+      - postgres
 
 volumes:
   postgres_data:
