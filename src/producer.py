@@ -59,11 +59,8 @@ def _on_send_error(exc: Exception) -> None:
 def build_producer() -> KafkaProducer:
     return KafkaProducer(
         bootstrap_servers=config.KAFKA_BOOTSTRAP_SERVERS,
-        # --- Idempotence & reliability ---
-        enable_idempotence=True,   # exactly-once delivery per session
         acks="all",                # wait for all in-sync replicas
         retries=5,
-        max_in_flight_requests_per_connection=5,  # max allowed with idempotence
         # --- Serialisation ---
         value_serializer=lambda v: v.encode("utf-8"),
     )
