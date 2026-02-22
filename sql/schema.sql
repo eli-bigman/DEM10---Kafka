@@ -8,7 +8,8 @@ CREATE TABLE IF NOT EXISTS heartbeat_records (
     timestamp   TIMESTAMPTZ     NOT NULL,
     heart_rate  INTEGER         NOT NULL,
     is_anomaly  BOOLEAN         NOT NULL DEFAULT FALSE,
-    ingested_at TIMESTAMPTZ     NOT NULL DEFAULT NOW()
+    ingested_at TIMESTAMPTZ     NOT NULL DEFAULT NOW(),
+    UNIQUE(customer_id, timestamp)
 );
 
 -- Efficient time-range queries (most common access pattern)

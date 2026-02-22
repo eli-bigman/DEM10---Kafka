@@ -35,6 +35,7 @@ INSERT_SQL = """
     INSERT INTO heartbeat_records
         (customer_id, timestamp, heart_rate, is_anomaly)
     VALUES %s
+    ON CONFLICT (customer_id, timestamp) DO NOTHING
 """
 
 # ---------------------------------------------------------------------------
@@ -117,10 +118,10 @@ def main() -> None:
         auto_offset_reset="earliest",
         enable_auto_commit=False,       # manual commit after DB flush
         value_deserializer=lambda v: json.loads(v.decode("utf-8")),
-        consumer_timeout_ms=1_000,      # unblock poll loop every 1 s for timeout check
+        consumer_timeout_ms=1000,      # unblock poll loop every 1 s for timeout check
     )
 
-    # Retry DB connection up to 10 times (useful on container startup)
+    # Retry DB connection up to 10 times 
     conn = None
     for attempt in range(1, 11):
         try:
@@ -141,39 +142,39 @@ def main() -> None:
 
     try:
         while _running:
-            try:
-                # Poll — may raise StopIteration when consumer_timeout_ms fires
-                for message in consumer:
-                    if not _running:
-                        break
+            # Poll for messages with a timeout
+            msg_pack = consumer.poll(timeout_ms=1000)
 
-                    data = message.value
-                    hr = data.get("heart_rate", 0)
-                    anomaly = is_anomaly(hr)
+            if msg_pack:
+                for tp, messages in msg_pack.items():
+                    for message in messages:
+                        if not _running:
+                            break
 
-                    if anomaly:
-                        logger.warning(
-                            "Anomaly detected — customer=%s heart_rate=%d",
-                            data.get("customer_id"),
+                        data = message.value
+                        hr = data.get("heart_rate", 0)
+                        anomaly = is_anomaly(hr)
+
+                        if anomaly:
+                            logger.warning(
+                                "Anomaly detected — customer=%s heart_rate=%d",
+                                data.get("customer_id"),
+                                hr,
+                            )
+
+                        batch.append((
+                            data["customer_id"],
+                            data["timestamp"],
                             hr,
-                        )
+                            anomaly,
+                        ))
 
-                    batch.append((
-                        data["customer_id"],
-                        data["timestamp"],
-                        hr,
-                        anomaly,
-                    ))
-
-                    # Flush when batch is full
-                    if len(batch) >= config.BATCH_SIZE:
-                        flush_batch(batch, conn, consumer)
-                        total_inserted += len(batch)
-                        batch.clear()
-                        last_flush_time = time.monotonic()
-
-            except StopIteration:
-                pass  # consumer_timeout_ms expired — check time-based flush below
+                        # Flush when batch is full
+                        if len(batch) >= config.BATCH_SIZE:
+                            flush_batch(batch, conn, consumer)
+                            total_inserted += len(batch)
+                            batch.clear()
+                            last_flush_time = time.monotonic()
 
             # Flush when timeout has elapsed (even if batch is not full)
             elapsed = time.monotonic() - last_flush_time
