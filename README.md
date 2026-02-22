@@ -1,177 +1,129 @@
 # Real-Time Customer Heartbeat Monitoring System
 
-A production-grade data pipeline that generates synthetic heartbeat data for
-multiple customers, streams it through Apache Kafka, validates it, and stores
-it in PostgreSQL — all orchestrated with Docker Compose.
+A production-grade data pipeline that generates synthetic heartbeat data for multiple customers, streams it through Apache Kafka, validates it, and stores it in PostgreSQL with exactly-once processing (Upsert deduplication). 
+
+The entire architecture is orchestrated with Docker Compose, and includes a live Grafana dashboard for real-time monitoring.
 
 ---
 
 ## Architecture Overview
 
-```
-┌─────────────────────┐     JSON      ┌───────────────┐     poll      ┌─────────────────────┐
-│  data_generator.py  │ ──────────►  │  producer.py  │ ──────────►  │    Kafka Broker     │
-│  (Pydantic model)   │              │  (idempotent) │              │  topic: heartbeat-  │
-└─────────────────────┘              └───────────────┘              │       events        │
-                                                                     └────────┬────────────┘
-                                                                              │ consume
-                                                                     ┌────────▼────────────┐
-                                                                     │    consumer.py      │
-                                                                     │  batch insert +     │
-                                                                     │  manual offset      │
-                                                                     └────────┬────────────┘
-                                                                              │ INSERT
-                                                                     ┌────────▼────────────┐
-                                                                     │     PostgreSQL      │
-                                                                     │  heartbeat_records  │
-                                                                     └─────────────────────┘
-```
-
----
+![Data Flow](docs/architecture_img.png)
 
 ## Prerequisites
 
 - [Docker Desktop](https://www.docker.com/products/docker-desktop/) (with Compose v2)
-- Python 3.11+
-- `pip`
+- Git
+- GNU Make (`make`)
+  - **Mac/Linux**: Installed by default or via `build-essential`.
+  - **Windows**: Install via Winget (`winget install GnuWin32.Make`) or Chocolatey (`choco install make`).
 
 ---
 
-## Quick Start
+## Quick Start (Running the Project)
 
-### 1. Clone / navigate to the project
+The entire project (Infrastructure, Data Generator, Consumer, and Grafana) is fully dockerized. You can spin up the full pipeline with a few simple commands.
+
+### 1. Clone the project
 
 ```bash
+git clone <repository_url>
 cd "DEM10 - Kafka"
 ```
 
-### 2. Configure environment
+### 2. Configure environment variables
 
-The `.env` file is pre-populated with sensible defaults for local development.
-Edit it if you need different credentials or ports.
+We use environment variables to configure ports, credentials, and batch settings. 
 
-```bash
-# .env defaults (already present)
-KAFKA_BOOTSTRAP_SERVERS=kafka:9092
-KAFKA_TOPIC=heartbeat-events
-POSTGRES_DB=heartbeat_db
-POSTGRES_USER=heartbeat_user
-POSTGRES_PASSWORD=heartbeat_pass
-BATCH_SIZE=500
-BATCH_TIMEOUT_SECONDS=5
-```
-
-### 3. Start Kafka + PostgreSQL
+Copy the provided `.env.example` file to create your own local `.env` file:
 
 ```bash
-docker-compose up -d
+cp .env.example .env
 ```
+*(The defaults in `.env.example` will work perfectly for local development out of the box).*
 
-Wait ~15 seconds for all services to become healthy.
+### 3. Spin up the pipeline
+
+This project includes a `Makefile` to automate all operations. To boot up all services (Kafka, PostgreSQL, Python Apps, and Grafana), simply run:
 
 ```bash
-docker-compose ps   # all containers should show "Up"
+make start
 ```
 
-### 4. Install Python dependencies
+Wait ~15-30 seconds for all containers to start up and for the Kafka broker to finish leader election.
 
+You can verify that all 6 containers are running safely:
 ```bash
-pip install -r requirements.txt
+docker-compose ps
 ```
 
-### 5. Run the Consumer (Terminal 1)
+### 4. View the Real-Time Dashboard
 
-```bash
-cd src
-python consumer.py
-```
+The pipeline is now generating, streaming, and ingesting heartbeat data into PostgreSQL.
 
-The consumer connects to Kafka and PostgreSQL, then waits for messages.
-
-### 6. Run the Producer (Terminal 2)
-
-```bash
-cd src
-python producer.py
-```
-
-The producer generates one heartbeat per 0.5 seconds and sends it to Kafka.
+1. Open your browser and go to: **[http://localhost:3000](http://localhost:3000)**
+2. **Log in** to Grafana:
+   - **Username:** `admin`
+   - **Password:** `admin`
+3. A pre-configured PostgreSQL data source is already established. You can navigate to **Dashboards** to view the live synthetic heartbeat data flowing in real time!
 
 ---
 
-## Running Tests
+## Useful Commands
 
-Unit tests do **not** require Docker:
+You can run `make help` at any time to see a list of all available shortcuts.
 
+### Check the live logs
+To see the Python consumer processing batches and catching anomalies in real-time:
 ```bash
-pip install pytest
-pytest tests/test_pipeline.py -v
+make logs
 ```
 
-Expected output:
-
-```
-tests/test_pipeline.py::TestDataGenerator::test_record_has_required_fields PASSED
-tests/test_pipeline.py::TestDataGenerator::test_field_types_are_correct PASSED
-tests/test_pipeline.py::TestDataGenerator::test_heart_rate_within_valid_range PASSED
-tests/test_pipeline.py::TestDataGenerator::test_customer_id_matches_pattern PASSED
-tests/test_pipeline.py::TestDataGenerator::test_timestamp_is_timezone_aware PASSED
-tests/test_pipeline.py::TestDataGenerator::test_serialises_to_valid_json PASSED
-tests/test_pipeline.py::TestPydanticValidation::test_rejects_heart_rate_below_minimum PASSED
-tests/test_pipeline.py::TestPydanticValidation::test_rejects_heart_rate_above_maximum PASSED
-tests/test_pipeline.py::TestPydanticValidation::test_rejects_invalid_customer_id_pattern PASSED
-tests/test_pipeline.py::TestPydanticValidation::test_accepts_valid_record PASSED
-tests/test_pipeline.py::TestAnomalyDetection::test_low_heart_rate_is_anomaly PASSED
-tests/test_pipeline.py::TestAnomalyDetection::test_high_heart_rate_is_anomaly PASSED
-tests/test_pipeline.py::TestAnomalyDetection::test_normal_heart_rate_is_not_anomaly PASSED
-tests/test_pipeline.py::TestAnomalyDetection::test_boundary_values PASSED
-14 passed in X.XXs
-```
-
----
-
-## Verify Data in PostgreSQL
-
+### Run Unit Tests
 ```bash
-docker exec -it kafka_postgres psql -U heartbeat_user -d heartbeat_db -c \
+make test
+```
+
+### Query the Database Manually
+You can interact with the PostgreSQL database directly to verify data ingestion:
+```bash
+docker-compose exec postgres psql -U heartbeat_user -d heartbeat_db -c \
   "SELECT COUNT(*), ROUND(AVG(heart_rate)::numeric,1) AS avg_bpm, \
    SUM(is_anomaly::int) AS anomalies FROM heartbeat_records;"
 ```
 
----
-
-## Stopping the Pipeline
-
-Press **Ctrl+C** in each terminal window. Both scripts handle `SIGINT` and
-`SIGTERM` gracefully (flushing in-flight messages / remaining batches before exit).
-
+### Stopping and Cleaning the Pipeline
+To gracefully shut down all services (the python scripts will flush remaining messages before exiting):
 ```bash
-docker-compose down          # stop containers
-docker-compose down -v       # stop containers AND remove data volume
+make stop
+```
+To completely wipe the database and start fresh next time:
+```bash
+make clean
 ```
 
 ---
 
 ## Project Structure
 
-```
+```text
 DEM10 - Kafka/
-├── docker-compose.yml          # Zookeeper + Kafka + PostgreSQL
-├── .env                        # Environment config
-├── requirements.txt            # Python dependencies
+├── docker-compose.yml          # Orchestrates Zookeeper, Kafka, Postgres, Grafana, Python Apps
+├── .env.example                # Example environment configuration
 ├── README.md                   # This file
-├── implementation_plan.md      # Design decisions & plan
 ├── sql/
-│   └── schema.sql              # DB table + indexes (auto-loaded by Docker)
+│   └── schema.sql              # DB table + indexes (auto-loaded by Postgres on first boot)
 ├── src/
 │   ├── config.py               # Shared config & logging setup
-│   ├── data_generator.py       # Pydantic model + synthetic data
-│   ├── producer.py             # Idempotent Kafka producer
-│   └── consumer.py             # Batch consumer + DB writer
+│   ├── data_generator.py       # Pydantic model + synthetic data logic
+│   ├── producer.py             # Kafka producer script
+│   └── consumer.py             # Batch consumer + anomaly detection + DB writer
+├── grafana/
+│   └── provisioning/           # Grafana automated datasource & dashboard setup
 ├── tests/
-│   └── test_pipeline.py        # Unit tests (no Docker needed)
+│   └── test_pipeline.py        # Unit tests
 └── docs/
-    └── architecture.md         # Detailed component descriptions
+    └── architecture.md         # Detailed sequence walkthroughs
 ```
 
 ---
@@ -180,9 +132,8 @@ DEM10 - Kafka/
 
 | Decision | Rationale |
 |---|---|
-| `enable_idempotence=True` on producer | Prevents duplicate records when the broker retries after a timeout |
-| `enable_auto_commit=False` on consumer | Kafka offset only committed after DB flush — no data loss on crashes |
-| `execute_values` batch insert | Orders of magnitude faster than row-by-row `INSERT` |
-| Pydantic `HeartbeatRecord` | Catches bad data at generation time, before it enters the pipeline |
-| `logging` to `stdout` | Essential for Docker — all logs captured by `docker logs` |
-| `SIGINT`/`SIGTERM` handlers | Clean shutdown without rebalancing delays or data loss |
+| **Pydantic Validation** | Catches bad data types at generation time, before it ever enters the network. |
+| **Batch Inserts (`execute_values`)** | Orders of magnitude faster than row-by-row `INSERT` for high-throughput streaming. |
+| **Manual Offset Commits** | The Kafka consumer only commits its offset *after* the PostgreSQL transaction finishes successfully. Guarantees zero data loss even if the container crashes mid-batch. |
+| **PostgreSQL Upsert Deduplication** | Employs `ON CONFLICT (customer_id, timestamp) DO NOTHING` to safely drop any duplicated messages delivered by Kafka retries, guaranteeing exactly-once processing. |
+| **Graceful Shutdowns** | Scripts catch `SIGINT`/`SIGTERM` to flush remaining in-flight messages and batches before the containers exit cleanly. |
