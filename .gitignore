@@ -1,0 +1,14 @@
+
+# Instruction and planning files
+Instruction.md
+Instruction.txt
+implementation_plan.md
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Environment secrets
+.env
